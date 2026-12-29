@@ -11,7 +11,6 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-
 static class Launcher
 {
     delegate bool WindowCallback(IntPtr window, IntPtr data);
@@ -57,11 +56,12 @@ static class Launcher
         }
     }
 
-    static void ShowOpenWindow()
+    static IntPtr FindAppWindow()
     {
+        IntPtr found = IntPtr.Zero;
         uint owner;
         try { owner = uint.Parse(File.ReadAllText(Path.Combine(DataFolder, "window.pid"))); }
-        catch (Exception) { return; } // still starting: its window is about to appear
+        catch (Exception) { return found; } // still starting: its window is about to appear
         EnumWindows(delegate(IntPtr window, IntPtr data)
         {
             uint process;
@@ -69,10 +69,33 @@ static class Launcher
             GetWindowThreadProcessId(window, out process);
             GetWindowText(window, title, 64);
             if (process != owner || !IsWindowVisible(window) || title.ToString() != "Send to PC") return true;
-            if (IsIconic(window)) ShowWindow(window, 9);
-            SetForegroundWindow(window);
+            found = window;
             return false;
         }, IntPtr.Zero);
+        return found;
+    }
+
+    static void ShowOpenWindow()
+    {
+        IntPtr window = FindAppWindow();
+        if (window == IntPtr.Zero) return;
+        if (IsIconic(window)) ShowWindow(window, 9);
+        SetForegroundWindow(window);
+    }
+
+    // Edge names the window as its own while it starts, so keep checking during the first minute.
+    static void NameWindow()
+    {
+        for (int i = 0; i < 240; i++)
+        {
+            try
+            {
+                IntPtr window = FindAppWindow();
+                if (window != IntPtr.Zero) Identity.GiveToWindow(window, Application.ExecutablePath);
+            }
+            catch (Exception) { } // only the taskbar icon depends on this
+            Thread.Sleep(250);
+        }
     }
 
     static int Run()
@@ -99,9 +122,14 @@ static class Launcher
         SetInformationJobObject(job, 9, memory, size);
         Marshal.FreeHGlobal(memory);
 
+        File.Delete(Path.Combine(DataFolder, "window.pid")); // from the last time
         using (Process process = Process.Start(start))
         {
             AssignProcessToJobObject(job, process.Handle);
+            Thread naming = new Thread(NameWindow);
+            naming.IsBackground = true;
+            naming.SetApartmentState(ApartmentState.STA);
+            naming.Start();
             string error = process.StandardError.ReadToEnd();
             process.WaitForExit();
             if (process.ExitCode != 0) return Fail(error.Trim().Length > 0 ? error.Trim() : "Send to PC stopped unexpectedly. Open it again.");

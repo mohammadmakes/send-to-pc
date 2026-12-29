@@ -87,8 +87,13 @@ This makes `Send to PC.exe` and `SendToPC-setup.exe`. Change the number in `VERS
 | `qr.mjs` | Makes the QR code |
 | `launcher/launcher.cs` | `Send to PC.exe`, which carries the program and Node.js inside it |
 | `launcher/setup.cs` | The setup and uninstall windows |
+| `launcher/identity.cs` | Gives the window and shortcuts their own taskbar icon |
 | `launcher/build.mjs` | Builds both exe files |
 
 Settings and the login are kept in `%USERPROFILE%\.send-to-pc`, never in this repository.
 
 </details>
+
+## License
+
+Send to PC is free to use, change and share under the [MIT License](LICENSE). The setup file also contains Node.js, which has [its own license](NODE-LICENSE.txt).

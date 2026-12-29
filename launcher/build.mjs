@@ -1,6 +1,6 @@
 // Builds two files with the C# compiler that is part of Windows:
-//   Send to PC.exe      launcher.cs + the program files + this PC's node.exe, all in one file
-//   SendToPC-setup.exe  setup.cs + Send to PC.exe + Uninstall.exe
+//   Send to PC.exe      launcher.cs + identity.cs + the program files + this PC's node.exe, all in one file
+//   SendToPC-setup.exe  setup.cs + identity.cs + Send to PC.exe + Uninstall.exe
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 
 const HERE = import.meta.dirname, APP = path.join(HERE, '..'), TMP = path.join(HERE, 'build');
 const version = fs.readFileSync(path.join(APP, 'VERSION'), 'utf8').trim();
-const files = ['app.mjs', 'server.mjs', 'qr.mjs', 'page.html', 'dashboard.html', 'icon.png'];
+const files = ['app.mjs', 'server.mjs', 'qr.mjs', 'page.html', 'dashboard.html', 'icon.png', 'LICENSE', 'NODE-LICENSE.txt'];
 const icon = path.join(HERE, 'app.ico');
 fs.mkdirSync(TMP, { recursive: true });
 
@@ -20,7 +20,7 @@ function compile(out, title, source, options = []) {
 [assembly: AssemblyVersion("${version}.0")] [assembly: AssemblyFileVersion("${version}.0")]`);
   execFileSync(path.join(process.env.WINDIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), [
     '/nologo', '/target:winexe', '/platform:x64', '/optimize', `/win32icon:${icon}`, `/out:${out}`,
-    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', ...options, info, path.join(HERE, source),
+    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', ...options, info, path.join(HERE, 'identity.cs'), path.join(HERE, source),
   ], { stdio: 'inherit' });
   console.log(path.basename(out), (fs.statSync(out).size / 1048576).toFixed(1), 'MB');
 }

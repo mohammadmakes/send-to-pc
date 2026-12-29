@@ -100,6 +100,7 @@ static class Product
         Set(link, "WorkingDirectory", Folder);
         Set(link, "Description", "Receive files from your phone");
         link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+        Identity.GiveToShortcut(path);
     }
 
     static void Set(object target, string name, string value)
