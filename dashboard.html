@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#141a21">
+<title>Send to PC</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<style>
+  :root {
+    --bg: #0e1217; --side: #141a21; --card: #1a2129; --line: #2b3642; --text: #f2f5f8; --muted: #a9bbd0;
+    --accent: #e55a40; --soft: #f0907c; --on-accent: #260b05; --warn: #ffc46b;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; overflow: hidden; scrollbar-color: #3a4754 transparent; }
+  p, h1, h2 { margin: 0; font-weight: 400; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; border-radius: 6px; }
+  svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .muted { color: var(--muted); }
+  .link { color: var(--soft); font-weight: 600; }
+  .link:hover { color: var(--text); }
+
+  aside { width: 324px; flex: none; background: var(--side); padding: 24px 28px 20px; display: flex; flex-direction: column; overflow-y: auto; }
+  aside h2 { font-size: 18px; font-weight: 600; margin-bottom: 14px; }
+  #qr { width: 268px; height: 268px; flex: none; padding: 18px; background: #fff; border-radius: 16px; }
+  #qr svg { display: block; width: 100%; height: 100%; }
+  #address { flex: 1; font-size: 16px; font-weight: 600; color: var(--soft); user-select: all; overflow-wrap: anywhere; }
+  .copy { width: 36px; height: 36px; display: grid; place-items: center; margin-right: -8px; color: var(--muted); }
+  .copy:hover { color: var(--text); }
+  .login { margin-top: auto; padding-top: 18px; }
+  .kv { display: flex; gap: 12px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+  .kv span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .kv .link { margin-left: 10px; }
+
+  main { flex: 1; min-width: 0; padding: 26px 32px 24px; display: flex; flex-direction: column; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+  h1 { font-size: 28px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; flex: none; height: 42px; padding: 0 18px; border-radius: 12px; font-weight: 600; background: var(--card); border: 1px solid var(--line); }
+  .btn:hover { background: #242e39; }
+  .btn:focus-visible { border-radius: 12px; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .primary:hover { background: var(--soft); }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -14px; padding: 0 14px; }
+  .transfer { margin-top: 18px; }
+  .bar { height: 10px; border-radius: 5px; background: #232d37; overflow: hidden; margin: 8px 0 9px; }
+  .bar div { height: 100%; background: var(--accent); transition: width .4s linear; }
+  .split { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+  .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sec { display: flex; align-items: center; gap: 18px; margin: 28px 0 8px; }
+  .sec h2 { flex: 1; font-size: 15px; font-weight: 600; }
+  .sec .link { padding: 4px 0; margin: -4px 0; }
+  .row { display: flex; align-items: center; gap: 14px; min-height: 48px; border-top: 1px solid var(--line); }
+  .row .i { color: var(--muted); }
+  .row .cut { flex: 1; }
+  .row .num { width: 84px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .empty { border-top: 1px solid var(--line); padding: 13px 0; color: var(--muted); }
+  footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 16px; }
+
+  #settings form { max-width: 620px; margin-top: 22px; }
+  .field { display: grid; grid-template-columns: 170px 1fr 118px; gap: 14px; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
+  .field input[type=text] { grid-column: 2 / 4; width: 100%; height: 42px; padding: 0 14px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 11px; }
+  .field input.with { grid-column: 2; }
+  .field input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .field .help { grid-column: 2 / 4; margin-top: -6px; font-size: 14px; }
+  .switch { appearance: none; width: 46px; height: 26px; margin: 0; border-radius: 13px; background: #33404d; position: relative; cursor: pointer; }
+  .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #dfe6ee; transition: transform .15s; }
+  .switch:checked { background: var(--accent); }
+  .switch:checked::after { transform: translateX(20px); background: #fff; }
+  .switch:focus-visible { border-radius: 13px; }
+  #saveNote { min-width: 0; }
+  #saveNote.bad { color: var(--warn); }
+
+  @media (max-width: 800px) {
+    body { display: block; overflow-y: auto; }
+    aside { width: auto; overflow: visible; }
+    main { height: auto; }
+    .scroll { overflow: visible; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar div, .switch::after { transition: none; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="M4 18l5-5 3.500 3.500L16 12l5 5"/></symbol>
+  <symbol id="video" viewBox="0 0 24 24"><rect x="2.500" y="6" width="13" height="12" rx="3"/><path d="M15.500 11l6-3v8l-6-3"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M13.500 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.500zM13.500 3v5.500H19"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="2.500" width="10" height="19" rx="2.500"/><path d="M11 18.500h2"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.500"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+</svg>
+
+<aside>
+  <div id="online">
+    <h2>Scan with your iPhone</h2>
+    <div id="qr" role="img" aria-label="QR code that opens the upload page"></div>
+    <p class="muted" style="margin-top:16px">Or type this in Safari</p>
+    <div style="display:flex;align-items:center"><span id="address"></span><button id="copyAddress" class="copy" aria-label="Copy address"><svg class="i"><use href="#copy"/></svg></button></div>
+    <p class="muted" style="font-size:14px">The phone must be on the same WiFi.</p>
+  </div>
+  <div id="offline" hidden>
+    <h2>No network</h2>
+    <p class="muted">Connect this PC to the office network. The QR code will appear here by itself.</p>
+  </div>
+  <div class="login">
+    <div class="kv"><span class="muted">User ID</span><span id="user"></span></div>
+    <div class="kv"><span class="muted">Password</span><span><span id="pass"></span><button id="showPass" class="link">Show</button></span></div>
+  </div>
+</aside>
+
+<main id="home">
+  <div class="top">
+    <div style="min-width:0"><h1 id="headline">Ready for files</h1><p id="sub" class="muted"></p></div>
+    <button id="openSettings" class="btn"><svg class="i"><use href="#sliders"/></svg>Settings</button>
+  </div>
+  <div class="scroll">
+    <div id="transfers"></div>
+    <div class="sec"><h2>Connected phones</h2></div>
+    <div id="phones"></div>
+    <div class="sec"><h2>Received today</h2><span id="total" class="muted"></span><button id="clear" class="link" title="Empties this list. The files stay in the folder." hidden>Clear list</button></div>
+    <div id="files"></div>
+  </div>
+  <footer>
+    <span id="where" class="muted cut"></span>
+    <button id="openFolder" class="btn primary"><svg class="i"><use href="#folder"/></svg>Open folder</button>
+  </footer>
+</main>
+
+<main id="settings" hidden>
+  <div class="top"><h1>Settings</h1><button id="back" class="btn">Back</button></div>
+  <form id="form" style="display:contents">
+    <div class="scroll" style="margin-top:22px"><div style="max-width:620px">
+      <div class="field"><label for="sUser">User ID</label><input id="sUser" type="text" autocomplete="off" spellcheck="false" maxlength="60"></div>
+      <div class="field"><label for="sPass">Password</label><input id="sPass" class="with" type="text" autocomplete="off" spellcheck="false" maxlength="200"><button id="newPass" type="button" class="btn">Make new</button></div>
+      <div class="field"><label for="sFolder">Save files in</label><input id="sFolder" class="with" type="text" readonly><button id="pick" type="button" class="btn">Change</button></div>
+      <div class="field"><label for="sAuto">Open with Windows</label><input id="sAuto" class="switch" type="checkbox" role="switch"><p class="muted help">When off, phones can connect only after you open the app.</p></div>
+    </div></div>
+    <footer><span id="saveNote" class="muted" role="status"></span><button class="btn primary">Save</button></footer>
+  </form>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const KEY = new URLSearchParams(location.search).get('k');
+const NOTE = 'Changing the User ID or password logs out every phone.';
+let state = null, showPass = false;
+
+async function post(url, data = {}) {
+  const res = await fetch(url, { method: 'POST', headers: { 'X-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  return res.json();
+}
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'i');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#' + name);
+  svg.append(use);
+  return svg;
+}
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
+const files = (n) => n + (n === 1 ? ' file' : ' files');
+function size(n) {
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  return Math.max(n ? 1 : 0, Math.round(n / 1024)) + ' KB';
+}
+function kind(name) {
+  if (/\.(jpe?g|png|heic|heif|gif|webp|dng|tiff?|bmp)$/i.test(name)) return 'photo';
+  if (/\.(mov|mp4|m4v|avi|mkv|webm|hevc)$/i.test(name)) return 'video';
+  return 'file';
+}
+function timeLeft(seconds) {
+  if (seconds < 10) return 'a few seconds left';
+  if (seconds < 55) return `about ${Math.ceil(seconds / 10) * 10} seconds left`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes === 1 ? 'about 1 minute left' : `about ${minutes} minutes left`;
+}
+// Rebuild a list only when it changed, so buttons keep focus and scrolling stays put.
+function list(id, key, build) {
+  if ($(id).dataset.key === key) return;
+  $(id).dataset.key = key;
+  $(id).replaceChildren(...build());
+}
+
+function draw() {
+  const s = state;
+  $('online').hidden = !s.address;
+  $('offline').hidden = !!s.address;
+  if (s.qr && $('address').textContent !== s.address) {
+    $('qr').innerHTML = `<svg viewBox="0 0 ${s.qr.size} ${s.qr.size}" shape-rendering="crispEdges" aria-hidden="true"><path fill="#0e1217"/></svg>`;
+    $('qr').querySelector('path').setAttribute('d', s.qr.d);
+    text('address', s.address);
+  }
+  text('user', s.username);
+  text('pass', showPass ? s.password : '••••••••');
+
+  const t = s.transfers;
+  text('headline', !t.length ? 'Ready for files' : t.length > 1 ? `Receiving from ${t.length} phones`
+    : t[0].total > 1 ? `Receiving file ${t[0].index} of ${t[0].total}` : 'Receiving 1 file');
+  text('sub', t.length ? '' : s.phones.length ? 'Choose files on the phone to send them here.' : 'Scan the code, then log in on the phone.');
+  while ($('transfers').children.length > t.length) $('transfers').lastChild.remove();
+  t.forEach((x, i) => {
+    let box = $('transfers').children[i];
+    if (!box) {
+      box = el('div', 'transfer', el('p', 'cut'), el('div', 'bar', el('div')), el('div', 'split muted', el('span'), el('span')));
+      $('transfers').append(box);
+    }
+    const [name, bar, line] = box.children;
+    name.textContent = t.length > 1 ? `${x.device}: ${x.name}` : x.name;
+    bar.firstChild.style.width = x.percent + '%';
+    line.firstChild.textContent = x.percent + '%' + (x.speed >= 1 ? ', ' + timeLeft(x.left / x.speed) : '');
+    line.lastChild.textContent = x.speed === null ? '' : x.speed < 1 ? 'Waiting for the phone' : size(x.speed) + '/s';
+  });
+
+  list('phones', JSON.stringify(s.phones), () => s.phones.length ? s.phones.map((p) => {
+    const off = el('button', 'link', 'Disconnect');
+    off.setAttribute('aria-label', `Disconnect ${p.name} ${p.ip}`);
+    off.onclick = () => post('/disconnect', { id: p.id });
+    return el('div', 'row', icon(p.name === 'Computer' ? 'file' : 'phone'), el('span', 'cut', p.name), el('span', 'muted', p.ip), off);
+  }) : [el('p', 'empty', 'No phone is logged in.')]);
+
+  text('total', s.today.count ? `${files(s.today.count)}, ${size(s.today.bytes)}` : '');
+  $('clear').hidden = !s.today.count;
+  list('files', JSON.stringify([s.today.files, s.today.cleared]), () => s.today.files.length ? s.today.files.map((f) => {
+    const name = el('span', 'cut', f.name);
+    name.title = f.name;
+    const time = new Date(f.time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return el('div', 'row', icon(kind(f.name)), name, el('span', 'num', size(f.size)), el('span', 'num', time));
+  }) : [el('p', 'empty', s.today.cleared ? 'List cleared. The files are still in the folder.' : 'Files you receive today will be listed here.')]);
+  text('where', 'Saved in ' + s.folder);
+  $('where').title = s.folder;
+}
+
+$('showPass').onclick = () => { showPass = !showPass; $('showPass').textContent = showPass ? 'Hide' : 'Show'; draw(); };
+$('copyAddress').onclick = async () => {
+  await navigator.clipboard.writeText(state.address);
+  $('copyAddress').replaceChildren(icon('check'));
+  setTimeout(() => $('copyAddress').replaceChildren(icon('copy')), 1500);
+};
+$('openFolder').onclick = () => post('/open-folder');
+$('clear').onclick = () => { $('openFolder').focus({ focusVisible: false }); post('/clear-list'); };
+
+function note(message, bad = false) { $('saveNote').textContent = message; $('saveNote').className = bad ? 'bad' : 'muted'; }
+$('openSettings').onclick = () => {
+  $('sUser').value = state.username;
+  $('sPass').value = state.password;
+  $('sFolder').value = state.folder;
+  $('sAuto').checked = state.autostart;
+  note(NOTE);
+  $('home').hidden = true;
+  $('settings').hidden = false;
+  $('sUser').focus();
+};
+$('back').onclick = () => { $('settings').hidden = true; $('home').hidden = false; $('openSettings').focus(); };
+$('newPass').onclick = async () => { $('sPass').value = (await post('/new-password')).password; note('Press Save to use the new password.'); };
+$('pick').onclick = async () => {
+  $('pick').disabled = true;
+  const { folder } = await post('/pick-folder', { folder: $('sFolder').value }).catch(() => ({}));
+  $('pick').disabled = false;
+  if (folder) { $('sFolder').value = folder; note('Press Save to use this folder.'); }
+};
+$('form').onsubmit = async (event) => {
+  event.preventDefault();
+  const { error } = await post('/settings', { username: $('sUser').value, password: $('sPass').value, folder: $('sFolder').value, autostart: $('sAuto').checked })
+    .catch(() => ({ error: "Couldn't save. Try again." }));
+  note(error || 'Saved.', !!error);
+};
+
+window.addEventListener('beforeunload', (e) => { if (state?.transfers.length) e.preventDefault(); });
+const events = new EventSource('/events?k=' + KEY);
+events.onmessage = (e) => { state = JSON.parse(e.data); draw(); };
+</script>
+</body>
+</html>

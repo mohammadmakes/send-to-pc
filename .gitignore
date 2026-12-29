@@ -1,0 +1,10 @@
+# built files: the setup file is under Releases
+*.exe
+launcher/build/
+
+# a PC's own login and window data
+config.json
+config.json.new
+window.pid
+data/
+window/
