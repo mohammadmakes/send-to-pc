@@ -46,6 +46,9 @@
   .primary:hover { background: var(--soft); }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -14px; padding: 0 14px; }
   .transfer { margin-top: 18px; }
+  #update { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 18px; padding: 12px 14px 12px 18px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  #update .bad { color: var(--warn); }
+  #update .btn { height: 38px; }
   .bar { height: 10px; border-radius: 5px; background: #232d37; overflow: hidden; margin: 8px 0 9px; }
   .bar div { height: 100%; background: var(--accent); transition: width .4s linear; }
   .split { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
@@ -118,6 +121,7 @@
     <div style="min-width:0"><h1 id="headline">Ready for files</h1><p id="sub" class="muted"></p></div>
     <button id="openSettings" class="btn"><svg class="i"><use href="#sliders"/></svg>Settings</button>
   </div>
+  <div id="update" role="status" hidden><div style="min-width:0"><p id="updateTitle" style="font-weight:600"></p><p id="updateText" class="muted"></p></div><button id="updateNow" class="btn primary">Update now</button></div>
   <div class="scroll">
     <div id="transfers"></div>
     <div class="sec"><h2>Connected phones</h2></div>
@@ -138,7 +142,9 @@
       <div class="field"><label for="sUser">User ID</label><input id="sUser" type="text" autocomplete="off" spellcheck="false" maxlength="60"></div>
       <div class="field"><label for="sPass">Password</label><input id="sPass" class="with" type="text" autocomplete="off" spellcheck="false" maxlength="200"><button id="newPass" type="button" class="btn">Make new</button></div>
       <div class="field"><label for="sFolder">Save files in</label><input id="sFolder" class="with" type="text" readonly><button id="pick" type="button" class="btn">Change</button></div>
-      <div class="field"><label for="sAuto">Open with Windows</label><input id="sAuto" class="switch" type="checkbox" role="switch"><p class="muted help">When off, phones can connect only after you open the app.</p></div>
+      <div class="field"><label for="sAuto">Open with Windows</label><input id="sAuto" class="switch" type="checkbox" role="switch"><p class="muted help">Starts as a small icon by the clock, without a window.</p></div>
+      <div class="field"><label for="sBack">Keep running when closed</label><input id="sBack" class="switch" type="checkbox" role="switch"><p class="muted help">Phones can still connect after you close the window. To stop, right-click the icon by the clock and choose Quit.</p></div>
+      <div class="field"><span>Version</span><span id="version" role="status"></span><button id="checkUpdate" type="button" class="btn">Check now</button></div>
     </div></div>
     <footer><span id="saveNote" class="muted" role="status"></span><button class="btn primary">Save</button></footer>
   </form>
@@ -203,6 +209,12 @@ function draw() {
     $('qr').querySelector('path').setAttribute('d', s.qr.d);
     text('address', s.address);
   }
+  const u = s.update;
+  $('update').hidden = u.state === 'none';
+  text('updateTitle', u.state === 'downloading' ? `Downloading version ${u.latest}` : u.state === 'installing' ? `Installing version ${u.latest}` : `Version ${u.latest} is ready`);
+  text('updateText', u.error || (u.state === 'downloading' ? u.percent + '%' : u.state === 'installing' ? 'The app will open again by itself.' : 'Your login and settings stay the same.'));
+  $('updateText').className = u.error ? 'bad' : 'muted';
+  $('updateNow').hidden = u.state !== 'available';
   text('user', s.username);
   text('pass', showPass ? s.password : '••••••••');
 
@@ -258,12 +270,23 @@ $('openSettings').onclick = () => {
   $('sPass').value = state.password;
   $('sFolder').value = state.folder;
   $('sAuto').checked = state.autostart;
+  $('sBack').checked = state.background;
+  text('version', state.update.version || 'Not installed from a setup file');
+  $('checkUpdate').hidden = !state.update.version;
   note(NOTE);
   $('home').hidden = true;
   $('settings').hidden = false;
   $('sUser').focus();
 };
 $('back').onclick = () => { $('settings').hidden = true; $('home').hidden = false; $('openSettings').focus(); };
+$('updateNow').onclick = () => post('/update');
+$('checkUpdate').onclick = async () => {
+  $('checkUpdate').disabled = true;
+  text('version', 'Checking');
+  const { ok, version = state.update.version, state: found, latest } = await post('/check-update').catch(() => ({}));
+  $('checkUpdate').disabled = false;
+  text('version', !ok ? `${version}. Couldn't check for updates.` : found === 'none' ? `${version}, the newest version` : `${version}. Version ${latest} is ready, press Back to update.`);
+};
 $('newPass').onclick = async () => { $('sPass').value = (await post('/new-password')).password; note('Press Save to use the new password.'); };
 $('pick').onclick = async () => {
   $('pick').disabled = true;
@@ -273,12 +296,12 @@ $('pick').onclick = async () => {
 };
 $('form').onsubmit = async (event) => {
   event.preventDefault();
-  const { error } = await post('/settings', { username: $('sUser').value, password: $('sPass').value, folder: $('sFolder').value, autostart: $('sAuto').checked })
+  const { error } = await post('/settings', { username: $('sUser').value, password: $('sPass').value, folder: $('sFolder').value, autostart: $('sAuto').checked, background: $('sBack').checked })
     .catch(() => ({ error: "Couldn't save. Try again." }));
   note(error || 'Saved.', !!error);
 };
 
-window.addEventListener('beforeunload', (e) => { if (state?.transfers.length) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (state?.transfers.length && !state.background) e.preventDefault(); });
 const events = new EventSource('/events?k=' + KEY);
 events.onmessage = (e) => { state = JSON.parse(e.data); draw(); };
 </script>

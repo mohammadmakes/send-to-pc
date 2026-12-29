@@ -1,6 +1,6 @@
 // "Send to PC.exe": one file that carries the whole program (and Node.js) inside it.
 // It unpacks to %USERPROFILE%\.send-to-pc, starts app.mjs without a console window,
-// and shuts everything down together. Build: node launcher/build.mjs
+// keeps the icon by the clock, and shuts everything down together. Build: node launcher/build.mjs
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Drawing;
 
 static class Launcher
 {
@@ -21,6 +22,7 @@ static class Launcher
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr security, string name);
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, IntPtr info, int size);
@@ -34,8 +36,7 @@ static class Launcher
         public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
     }
 
-    static readonly string DataFolder = Environment.GetEnvironmentVariable("SENDTOPC_DATA")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".send-to-pc");
+    static readonly string DataFolder = Identity.DataFolder;
 
     [STAThread]
     static int Main(string[] args)
@@ -44,24 +45,172 @@ static class Launcher
         if (args.Length > 0 && args[0] == "--pick-folder") return PickFolder(args.Length > 1 ? args[1] : "");
 
         bool first;
-        using (Mutex mutex = new Mutex(true, "Local\\SendToPC-" + DataFolder.ToLowerInvariant().Replace('\\', '/'), out first))
+        using (Mutex mutex = new Mutex(true, Identity.SignalName(""), out first))
         {
             if (!first)
             {
-                ShowOpenWindow();
+                AllowSetForegroundWindow(-1); // so the running copy may bring its window to the front
+                Identity.Signal("open");
                 return 0;
             }
-            try { return Run(); }
+            try { return Run(Array.IndexOf(args, "--tray") >= 0); }
             catch (Exception error) { return Fail("Send to PC could not start.\n\n" + error.Message); }
         }
     }
 
-    static IntPtr FindAppWindow()
+    // ---------- the program ----------
+    static Process program;
+    static Control ui; // runs things on the thread that owns the icon
+    static NotifyIcon icon;
+    static ToolStripMenuItem updateItem;
+    static uint windowOwner;
+    static bool quitting;
+
+    static int Run(bool hidden)
+    {
+        string folder = Unpack();
+        ProcessStartInfo start = new ProcessStartInfo(FindNode(folder), "app.mjs");
+        start.WorkingDirectory = folder;
+        start.UseShellExecute = false;
+        start.EnvironmentVariables["SENDTOPC_DATA"] = DataFolder;
+        start.EnvironmentVariables["SENDTOPC_EXE"] = Application.ExecutablePath;
+        start.EnvironmentVariables["SENDTOPC_LAUNCHER"] = "1";
+        start.EnvironmentVariables["SENDTOPC_HIDDEN"] = hidden ? "1" : "0";
+        start.CreateNoWindow = true;
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
+
+        // Everything in this job ends when the launcher ends, so the phone server can never be left running.
+        IntPtr job = CreateJobObject(IntPtr.Zero, null);
+        Limits limits = new Limits();
+        limits.Flags = 0x2000; // kill on close
+        int size = Marshal.SizeOf(typeof(Limits));
+        IntPtr memory = Marshal.AllocHGlobal(size);
+        Marshal.StructureToPtr(limits, memory, false);
+        SetInformationJobObject(job, 9, memory, size);
+        Marshal.FreeHGlobal(memory);
+
+        ui = new Control();
+        IntPtr handle = ui.Handle; // created here, on this thread
+        StringBuilder errors = new StringBuilder();
+        using (icon = CreateIcon())
+        using (program = Process.Start(start))
+        {
+            AssignProcessToJobObject(job, program.Handle);
+            program.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
+            program.BeginErrorReadLine();
+            Thread reader = new Thread(delegate()
+            {
+                string line;
+                while ((line = program.StandardOutput.ReadLine()) != null) { string text = line; OnUi(delegate { Handle(text); }); }
+                program.WaitForExit();
+                OnUi(Application.ExitThread);
+            });
+            reader.IsBackground = true;
+            reader.Start();
+            WaitFor("open", Open);
+            WaitFor("quit", delegate { quitting = true; Send("quit now"); });
+            Application.Run();
+            icon.Visible = false;
+            if (program.ExitCode == 0 || quitting) return 0;
+            string error; lock (errors) error = errors.ToString().Trim();
+            return Fail(error.Length > 0 ? error : "Send to PC stopped unexpectedly. Open it again.");
+        }
+    }
+
+    static void OnUi(Action action) { try { ui.BeginInvoke(action); } catch (InvalidOperationException) { } }
+
+    static void Send(string command)
+    {
+        try { program.StandardInput.WriteLine(command); program.StandardInput.Flush(); }
+        catch (IOException) { } // it is just ending
+    }
+
+    // Another start of the exe asks this one to open its window; setup asks it to quit.
+    static void WaitFor(string signal, Action action)
+    {
+        EventWaitHandle handle = new EventWaitHandle(false, EventResetMode.AutoReset, Identity.SignalName(signal));
+        Thread thread = new Thread(delegate() { while (true) { handle.WaitOne(); OnUi(action); } });
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    // What app.mjs reports.
+    static void Handle(string line)
+    {
+        if (line.StartsWith("window "))
+        {
+            windowOwner = uint.Parse(line.Substring(7));
+            Thread naming = new Thread(NameWindow);
+            naming.IsBackground = true;
+            naming.SetApartmentState(ApartmentState.STA);
+            naming.Start(windowOwner);
+        }
+        else if (line == "hint") Balloon("Send to PC is still running", "Phones can still connect. To stop, right-click this icon and choose Quit.");
+        else if (line.StartsWith("update "))
+        {
+            updateItem.Text = "Update to version " + line.Substring(7);
+            updateItem.Visible = true;
+            if (FindAppWindow(windowOwner) == IntPtr.Zero) Balloon("Version " + line.Substring(7) + " is ready", "Click here to open Send to PC and update it.");
+        }
+        else if (line == "busy")
+        {
+            if (MessageBox.Show("Files are still arriving from a phone. Quit anyway?", "Send to PC", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) Send("quit now");
+        }
+        else if (line.StartsWith("install ")) Install(line.Substring(8));
+    }
+
+    // The setup runs outside the job, because it closes this app and opens the new one.
+    static void Install(string setup)
+    {
+        try
+        {
+            ProcessStartInfo start = new ProcessStartInfo(setup, "/S /RELAUNCH");
+            start.UseShellExecute = false;
+            start.WorkingDirectory = DataFolder;
+            using (Process.Start(start)) { }
+        }
+        catch (Exception) { Send("install failed"); }
+    }
+
+    // ---------- the icon by the clock ----------
+    static NotifyIcon CreateIcon()
+    {
+        ContextMenuStrip menu = new ContextMenuStrip();
+        ToolStripMenuItem open = new ToolStripMenuItem("Open Send to PC", null, delegate { Open(); });
+        open.Font = new Font(open.Font, FontStyle.Bold);
+        updateItem = new ToolStripMenuItem("Update", null, delegate { Send("update"); });
+        updateItem.Visible = false;
+        menu.Items.Add(open);
+        menu.Items.Add("Open received files", null, delegate { Send("folder"); });
+        menu.Items.Add(updateItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Quit", null, delegate { Send("quit"); });
+        NotifyIcon created = new NotifyIcon();
+        created.Icon = new Icon(Icon.ExtractAssociatedIcon(Application.ExecutablePath), SystemInformation.SmallIconSize);
+        created.Text = "Send to PC: phones can connect";
+        created.ContextMenuStrip = menu;
+        created.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Open(); };
+        created.BalloonTipClicked += delegate { Open(); };
+        created.Visible = true;
+        return created;
+    }
+
+    static void Balloon(string title, string text) { icon.ShowBalloonTip(8000, title, text, ToolTipIcon.None); }
+
+    // ---------- the window ----------
+    static void Open()
+    {
+        IntPtr window = FindAppWindow(windowOwner);
+        if (window == IntPtr.Zero) { Send("open"); return; }
+        if (IsIconic(window)) ShowWindow(window, 9);
+        SetForegroundWindow(window);
+    }
+
+    static IntPtr FindAppWindow(uint owner)
     {
         IntPtr found = IntPtr.Zero;
-        uint owner;
-        try { owner = uint.Parse(File.ReadAllText(Path.Combine(DataFolder, "window.pid"))); }
-        catch (Exception) { return found; } // still starting: its window is about to appear
+        if (owner == 0) return found;
         EnumWindows(delegate(IntPtr window, IntPtr data)
         {
             uint process;
@@ -75,66 +224,24 @@ static class Launcher
         return found;
     }
 
-    static void ShowOpenWindow()
-    {
-        IntPtr window = FindAppWindow();
-        if (window == IntPtr.Zero) return;
-        if (IsIconic(window)) ShowWindow(window, 9);
-        SetForegroundWindow(window);
-    }
-
     // Edge names the window as its own while it starts, so keep checking during the first minute.
-    static void NameWindow()
+    static void NameWindow(object owner)
     {
-        for (int i = 0; i < 240; i++)
+        bool shown = false;
+        for (int i = 0; i < 240 && windowOwner == (uint)owner; i++)
         {
             try
             {
-                IntPtr window = FindAppWindow();
-                if (window != IntPtr.Zero) Identity.GiveToWindow(window, Application.ExecutablePath);
+                IntPtr window = FindAppWindow((uint)owner);
+                if (window != IntPtr.Zero)
+                {
+                    Identity.GiveToWindow(window, Application.ExecutablePath);
+                    if (!shown) { shown = true; SetForegroundWindow(window); }
+                }
             }
             catch (Exception) { } // only the taskbar icon depends on this
             Thread.Sleep(250);
         }
-    }
-
-    static int Run()
-    {
-        string folder = Unpack();
-        string node = FindNode(folder);
-
-        ProcessStartInfo start = new ProcessStartInfo(node, "app.mjs");
-        start.WorkingDirectory = folder;
-        start.UseShellExecute = false;
-        start.EnvironmentVariables["SENDTOPC_DATA"] = DataFolder;
-        start.EnvironmentVariables["SENDTOPC_EXE"] = Application.ExecutablePath;
-        start.CreateNoWindow = true;
-        start.RedirectStandardError = true;
-        start.StandardErrorEncoding = Encoding.UTF8;
-
-        // Everything in this job ends when the launcher ends, so the phone server can never be left running.
-        IntPtr job = CreateJobObject(IntPtr.Zero, null);
-        Limits limits = new Limits();
-        limits.Flags = 0x2000; // kill on close
-        int size = Marshal.SizeOf(typeof(Limits));
-        IntPtr memory = Marshal.AllocHGlobal(size);
-        Marshal.StructureToPtr(limits, memory, false);
-        SetInformationJobObject(job, 9, memory, size);
-        Marshal.FreeHGlobal(memory);
-
-        File.Delete(Path.Combine(DataFolder, "window.pid")); // from the last time
-        using (Process process = Process.Start(start))
-        {
-            AssignProcessToJobObject(job, process.Handle);
-            Thread naming = new Thread(NameWindow);
-            naming.IsBackground = true;
-            naming.SetApartmentState(ApartmentState.STA);
-            naming.Start();
-            string error = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            if (process.ExitCode != 0) return Fail(error.Trim().Length > 0 ? error.Trim() : "Send to PC stopped unexpectedly. Open it again.");
-        }
-        return 0;
     }
 
     static int Fail(string message)

@@ -1,5 +1,6 @@
 // SendToPC-setup.exe (built with SETUP defined) and the Uninstall.exe it installs.
 // Installs for the current user only, so no admin permission is needed. /S runs without a window.
+// /RELAUNCH is an update started by the app: it opens the app again and leaves the Desktop icon as it was.
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -21,13 +22,15 @@ static class Product
     static readonly string Uninstaller = Path.Combine(Folder, "Uninstall.exe");
     static readonly string StartMenu = Path.Combine(Special(Environment.SpecialFolder.Programs), Name + ".lnk");
     static readonly string Desktop = Path.Combine(Special(Environment.SpecialFolder.DesktopDirectory), Name + ".lnk");
-    static readonly string Data = Environment.GetEnvironmentVariable("SENDTOPC_DATA")
-        ?? Path.Combine(Special(Environment.SpecialFolder.UserProfile), ".send-to-pc");
+    static readonly string Data = Identity.DataFolder;
 
     static string Special(Environment.SpecialFolder folder) { return Environment.GetFolderPath(folder); }
 
     public static void CloseApp()
     {
+        // Ask first, so its icon by the clock goes away too.
+        if (Identity.Signal("quit"))
+            for (int i = 0; i < 25 && Process.GetProcessesByName(Name).Length > 0; i++) Thread.Sleep(200);
         foreach (Process app in Process.GetProcessesByName(Name))
             using (app)
             {
@@ -117,7 +120,7 @@ static class Product
         RemoveIfEmpty(Folder);
         File.Delete(StartMenu);
         File.Delete(Desktop);
-        foreach (string name in new[] { "program", "window" })
+        foreach (string name in new[] { "program", "window", "update" })
         {
             string folder = Path.Combine(Data, name);
             if (Directory.Exists(folder)) Retry(delegate { Directory.Delete(folder, true); });
@@ -267,7 +270,7 @@ sealed class Wizard : Form
         finished = true;
 #if SETUP
         title.Text = Product.Name + " is installed";
-        text.Text = "Open it from the Desktop or the Start menu. Phones can connect while it is open.";
+        text.Text = "Open it from the Desktop or the Start menu. Phones can connect while it is running.";
         option.Text = "Open " + Product.Name + " now";
         option.Checked = true;
         option.Visible = true;
@@ -304,8 +307,12 @@ static class Program
         }
         if (silent)
         {
-            try { Product.Install(true, null); return 0; }
-            catch (Exception) { return 2; }
+            bool relaunch = Array.IndexOf(args, "/RELAUNCH") >= 0;
+            int result = 0;
+            try { Product.Install(!relaunch, null); }
+            catch (Exception) { result = 2; } // then the old version opens again
+            if (relaunch && File.Exists(Product.Exe)) Process.Start(Product.Exe);
+            return result;
         }
 #else
         // A running exe can't delete itself, so continue from a temporary copy.

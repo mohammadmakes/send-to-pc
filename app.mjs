@@ -1,5 +1,6 @@
 // Send to PC: starts the phone server, serves the dashboard to this PC only, and opens its window.
-// Closing the window ends this process, so phones can no longer connect.
+// Closing the window leaves it running by the clock, unless that is turned off in Settings.
+// The launcher (Send to PC.exe) owns the icon by the clock. It writes commands to stdin and reads events from stdout.
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createReceiver, readSmallBody } from './server.mjs';
 import { qrPath } from './qr.mjs';
+import { createUpdater } from './update.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The exe unpacks this program and passes its own path and the folder for settings.
@@ -18,6 +20,7 @@ const DATA = process.env.SENDTOPC_DATA || HERE;
 const CONFIG = process.env.SENDTOPC_CONFIG || path.join(DATA, 'config.json');
 const EXE = process.env.SENDTOPC_EXE || path.join(HERE, 'Send to PC.exe');
 const TEST = process.env.SENDTOPC_TEST === '1'; // no window, phone server on this PC only
+const LAUNCHER = process.env.SENDTOPC_LAUNCHER === '1';
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 
 function quit(message) {
@@ -44,6 +47,7 @@ config.password = String(config.password || randomPassword());
 config.folder = path.resolve(String(config.folder || path.join(os.homedir(), 'Desktop', 'iPhone Uploads')));
 config.port = Number(config.port) || 8080;
 config.cleared = Number(config.cleared) || 0;
+config.background = config.background !== false; // keep running after the window is closed
 
 function saveConfig() {
   fs.writeFileSync(CONFIG + '.new', JSON.stringify(config, null, 2) + '\n');
@@ -54,10 +58,11 @@ saveConfig();
 const run = (file, args) => new Promise((resolve) => {
   execFile(file, args, { windowsHide: true, encoding: 'utf8' }, (err, out) => resolve({ ok: !err, out: String(out || '') }));
 });
+const AUTOSTART = `"${EXE}" --tray`; // starts by the clock, without a window
 const autostartEntry = () => run('reg.exe', ['query', RUN_KEY, '/v', 'SendToPC']);
 const autostartOn = async () => (await autostartEntry()).ok;
 const setAutostart = (on) => run('reg.exe', on
-  ? ['add', RUN_KEY, '/v', 'SendToPC', '/t', 'REG_SZ', '/d', `"${EXE}"`, '/f']
+  ? ['add', RUN_KEY, '/v', 'SendToPC', '/t', 'REG_SZ', '/d', AUTOSTART, '/f']
   : ['delete', RUN_KEY, '/v', 'SendToPC', '/f']);
 
 // ---------- this PC's address ----------
@@ -104,18 +109,38 @@ if (!phonePort) quit('No free port was found for phones to connect to.');
 const KEY = crypto.randomBytes(24).toString('hex');
 const streams = new Set();
 const KEEP = TEST && process.env.SENDTOPC_TEST_EXIT !== '1';
-let closing = KEEP ? null : setTimeout(() => quit("The app window couldn't be opened. Try again."), 45000);
+let closing = null;
 let ip = await lanAddress();
 const entry = await autostartEntry();
 let autostart = entry.ok;
-if (autostart && !TEST && !entry.out.includes(`"${EXE}"`)) await setAutostart(true); // the exe was moved
+if (autostart && !TEST && !entry.out.includes(AUTOSTART)) await setAutostart(true); // the exe was moved
 let qr = null, qrFor = null;
+
+// ---------- launcher ----------
+const tell = (line) => { if (LAUNCHER) process.stdout.write(line + '\n'); };
+let told = '';
+const updater = createUpdater({
+  infoPath: path.join(HERE, 'update.json'), folder: path.join(DATA, 'update'), busy: () => receiver.busy(),
+  install: (file) => { if (LAUNCHER) tell('install ' + file); else updater.failed('Open the app from its icon to update it.'); },
+  onChange() {
+    changed = true;
+    if (updater.status.state === 'available' && told !== updater.status.latest) { told = updater.status.latest; tell('update ' + told); }
+  },
+});
+const commands = {
+  open: () => openWindow(),
+  update: () => { openWindow(); updater.start(); },
+  folder: () => actions['/open-folder'](),
+  quit: () => { if (receiver.busy()) tell('busy'); else quit(); },
+  'quit now': () => quit(),
+  'install failed': () => updater.failed("The update couldn't be installed. Try again."),
+};
 
 function state() {
   const address = ip ? `http://${ip}:${phonePort}` : null;
   if (address !== qrFor) { qr = address && qrPath(address); qrFor = address; }
   return {
-    address, qr, autostart, username: config.username, password: config.password, folder: config.folder,
+    address, qr, autostart, background: config.background, update: updater.status, username: config.username, password: config.password, folder: config.folder,
     phones: receiver.phones(), transfers: receiver.transfers(), today: receiver.today(),
   };
 }
@@ -156,6 +181,7 @@ async function saveSettings(data) {
   }
   config.username = username;
   config.password = password;
+  config.background = !!data.background;
   saveConfig();
   if (username !== before.username || password !== before.password) receiver.disconnectAll();
   if (!!data.autostart !== autostart) {
@@ -175,6 +201,8 @@ const actions = {
   // Empties the list on the dashboard only. The files stay in the folder.
   '/clear-list': async () => { config.cleared = Date.now(); saveConfig(); changed = true; return { ok: true }; },
   '/disconnect': async (data) => { receiver.disconnect(String(data.id)); return { ok: true }; },
+  '/update': async () => { updater.start(); return { ok: true }; },
+  '/check-update': async () => ({ ok: await updater.check(), ...updater.status }),
   '/new-password': async () => ({ password: randomPassword() }),
   '/pick-folder': async (data) => ({ folder: (await run(EXE, ['--pick-folder', String(data.folder || '')])).out.trim() || null }),
   '/settings': async (data) => ({ error: await saveSettings(data) }),
@@ -201,8 +229,8 @@ const dashboard = http.createServer(async (req, res) => {
       clearTimeout(closing);
       return void res.on('close', () => {
         streams.delete(res);
-        // The window is gone. Stop even if Edge itself hangs, so phones can't stay connected to a closed app.
-        if (!streams.size && !KEEP) closing = setTimeout(quit, 5000);
+        // The window is gone, even if Edge itself hangs.
+        if (!streams.size && !KEEP && (view || TEST)) closing = setTimeout(windowGone, 5000);
       });
     }
     const action = req.method === 'POST' && actions[url.pathname];
@@ -220,19 +248,43 @@ const dashboardUrl = `http://127.0.0.1:${dashboardPort}/?k=${KEY}`;
 process.on('exit', () => receiver.removeUnfinished());
 
 // ---------- window ----------
-if (TEST) {
-  console.log(JSON.stringify({ dashboardUrl, phonePort }));
-} else {
+let view = null;
+
+function openWindow() {
+  if (TEST || view) return;
   const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
     .filter(Boolean).map((p) => path.join(p, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find((p) => fs.existsSync(p));
   if (!edge) quit('Microsoft Edge is needed to show the app window, and it was not found on this PC.');
-  const view = spawn(edge, [
+  const mine = view = spawn(edge, [
     `--app=${dashboardUrl}`, `--user-data-dir=${path.join(DATA, 'window')}`, '--window-size=1100,740',
     '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-extensions', '--disable-sync',
     '--hide-crash-restore-bubble', '--disable-features=Translate,msSleepingTabs',
   ], { stdio: 'ignore' });
-  // Lets a second start of the exe bring this window to the front.
-  if (view.pid) fs.writeFileSync(path.join(DATA, 'window.pid'), String(view.pid));
+  if (view.pid) tell('window ' + view.pid);
   view.on('error', () => quit("The app window couldn't be opened."));
-  view.on('exit', () => quit());
+  view.on('exit', () => { if (view === mine) windowGone(); });
+  clearTimeout(closing);
+  closing = setTimeout(() => quit("The app window couldn't be opened. Try again."), 45000);
 }
+
+function windowGone() {
+  clearTimeout(closing);
+  const old = view;
+  view = null;
+  if (old && old.exitCode === null) old.kill();
+  // Without the launcher there is no icon by the clock to come back from.
+  if (!config.background || !LAUNCHER) quit();
+  if (!config.hinted) { config.hinted = true; saveConfig(); tell('hint'); } // say once where the app went
+}
+
+if (TEST) console.log(JSON.stringify({ dashboardUrl, phonePort }));
+else if (process.env.SENDTOPC_HIDDEN !== '1') openWindow();
+if (LAUNCHER) {
+  let rest = '';
+  process.stdin.setEncoding('utf8').on('data', (text) => {
+    const lines = (rest + text).split(/\r?\n/);
+    rest = lines.pop();
+    for (const line of lines) commands[line]?.();
+  }).on('end', () => quit()); // the launcher is gone
+}
+updater.watch();

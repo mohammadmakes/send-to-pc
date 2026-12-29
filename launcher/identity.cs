@@ -1,12 +1,28 @@
+// What the app and its setup share: where its data is, the signals between them, and its identity in the taskbar.
 // Gives a window or a shortcut the identity of Send to PC. The app window belongs to Edge,
 // so without this the taskbar shows Edge's icon and groups the window with Edge.
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.IO;
+using System.Threading;
 
 static class Identity
 {
     const string Id = "SendToPC.App";
+
+    public static readonly string DataFolder = Environment.GetEnvironmentVariable("SENDTOPC_DATA")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".send-to-pc");
+
+    public static string SignalName(string signal) { return "Local\\SendToPC-" + signal + "-" + DataFolder.ToLowerInvariant().Replace('\\', '/'); }
+
+    // Returns false when the app is not running.
+    public static bool Signal(string signal)
+    {
+        EventWaitHandle handle;
+        if (!EventWaitHandle.TryOpenExisting(SignalName(signal), out handle)) return false;
+        using (handle) return handle.Set();
+    }
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)] struct Key { public Guid Format; public uint Number; }
     [StructLayout(LayoutKind.Sequential)] struct Value { public ushort Type, A, B, C; public IntPtr Text, Rest; }
